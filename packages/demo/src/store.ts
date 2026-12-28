@@ -16,7 +16,7 @@ const DEFAULT_WISP_URL =
 		: "ws://localhost:4141/wisp/");
 const DEFAULT_TRANSPORT: AvailableTransports = "libcurl";
 const DEFAULT_HOME_URL = "https://google.com";
-const DEFAULT_MAX_REQUESTS = 200;
+const DEFAULT_MAX_REQUESTS = 50;
 
 export const demoSettingsStore = createStore(
 	{

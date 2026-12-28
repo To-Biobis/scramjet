@@ -43,14 +43,21 @@ export function isChunkedStream(body: unknown): body is ChunkedStream {
 	);
 }
 
-/** Sender side: hands out one chunk per request from the receiver. */
+const PREFETCH_CHUNKS = 8;
+
+/** Sender side: pumps up to `credits` chunks ahead so Safari doesn't stall on 1-by-1 round-trips. */
 export function chunkedStreamOf(
 	stream: ReadableStream<Uint8Array>
 ): ChunkedStream {
 	const { port1, port2 } = new MessageChannel();
 	const reader = stream.getReader();
+	let credits = PREFETCH_CHUNKS;
+	let pumping = false;
+	let closed = false;
 
 	const finish = (message: Record<string, unknown>) => {
+		if (closed) return;
+		closed = true;
 		try {
 			port1.postMessage(message);
 		} catch {}
@@ -59,88 +66,91 @@ export function chunkedStreamOf(
 		} catch {}
 	};
 
+	const pump = async () => {
+		if (pumping || closed) return;
+		pumping = true;
+		try {
+			while (!closed && credits > 0) {
+				credits--;
+				const { value, done } = await reader.read();
+				if (done || !value) {
+					finish({ done: true });
+					return;
+				}
+				const exact =
+					value.byteOffset === 0 &&
+					value.byteLength === value.buffer.byteLength;
+				const buffer = exact ? value.buffer : value.slice().buffer;
+				port1.postMessage({ chunk: buffer }, [buffer as Transferable]);
+			}
+		} catch (err) {
+			finish({ error: String((err as Error)?.message || err) });
+		} finally {
+			pumping = false;
+			if (!closed && credits > 0) {
+				void pump();
+			}
+		}
+	};
+
 	port1.onmessage = async (e: MessageEvent) => {
 		if (e.data === "cancel") {
+			closed = true;
 			try {
 				await reader.cancel();
 			} catch {}
 			try {
 				port1.close();
 			} catch {}
-
 			return;
 		}
-
-		try {
-			const { value, done } = await reader.read();
-			if (done || !value) return finish({ done: true });
-
-			// Only a whole buffer can be transferred. A reader hands out a view that often looks at
-			// part of a larger buffer — copy that part out, otherwise neighbouring chunks that
-			// haven't been read yet would be detached along with it.
-			const exact =
-				value.byteOffset === 0 && value.byteLength === value.buffer.byteLength;
-			const buffer = exact ? value.buffer : value.slice().buffer;
-			port1.postMessage({ chunk: buffer }, [buffer as Transferable]);
-		} catch (err) {
-			finish({ error: String((err as Error)?.message || err) });
-		}
+		credits += typeof e.data === "number" ? e.data : 1;
+		void pump();
 	};
 	port1.start();
+	void pump();
 
 	return { [CHUNKED_STREAM]: port2 };
 }
 
-/** Receiver side: rebuilds the stream, asking for one chunk at a time. */
+/** Receiver side: rebuilds the stream and replenishes credits as chunks are consumed. */
 export function streamOfChunked(port: MessagePort): ReadableStream<Uint8Array> {
-	let wake: (() => void) | null = null;
-	const nudge = () => {
-		const w = wake;
-		wake = null;
-		if (w) w();
-	};
-
-	return new ReadableStream<Uint8Array>({
-		start(controller) {
-			port.onmessage = (e: MessageEvent) => {
-				const data = e.data || {};
+	return new ReadableStream<Uint8Array>(
+		{
+			start(controller) {
+				port.onmessage = (e: MessageEvent) => {
+					const data = e.data || {};
+					try {
+						if (data.chunk) {
+							controller.enqueue(new Uint8Array(data.chunk));
+							try {
+								port.postMessage(1);
+							} catch {}
+						} else if (data.done) {
+							controller.close();
+							port.close();
+						} else if (data.error) {
+							controller.error(new Error(data.error));
+							port.close();
+						}
+					} catch {}
+				};
+				port.onmessageerror = () => {
+					try {
+						controller.error(new Error("chunked stream: messageerror"));
+					} catch {}
+				};
+				port.start();
+			},
+			cancel() {
 				try {
-					if (data.chunk) controller.enqueue(new Uint8Array(data.chunk));
-					else if (data.done) {
-						controller.close();
-						port.close();
-					} else if (data.error) {
-						controller.error(new Error(data.error));
-						port.close();
-					}
+					port.postMessage("cancel");
 				} catch {}
-				nudge();
-			};
-			port.onmessageerror = () => {
 				try {
-					controller.error(new Error("chunked stream: messageerror"));
+					port.close();
 				} catch {}
-				nudge();
-			};
-			port.start();
+			},
 		},
-		pull() {
-			return new Promise<void>((resolve) => {
-				wake = resolve;
-				try {
-					port.postMessage("pull");
-				} catch {
-					nudge();
-				}
-			});
-		},
-		cancel() {
-			try {
-				port.postMessage("cancel");
-			} catch {}
-			try {
-				port.close();
-			} catch {}
-		},
-	});
+		{ highWaterMark: PREFETCH_CHUNKS }
+	);
 }

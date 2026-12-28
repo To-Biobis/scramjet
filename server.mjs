@@ -1,8 +1,12 @@
 import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
+import zlib from "node:zlib";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { server as wisp } from "@mercuryworkshop/wisp-js/server";
+
+const gzip = promisify(zlib.gzip);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(process.env.DIST_DIR || path.join(__dirname, "dist"));
@@ -30,9 +34,44 @@ const MIME_TYPES = {
 	".woff2": "font/woff2",
 };
 
+const COMPRESSIBLE_EXTS = new Set([
+	".html",
+	".js",
+	".mjs",
+	".css",
+	".json",
+	".wasm",
+	".svg",
+	".txt",
+	".map",
+]);
+
 function getMimeType(filePath) {
 	const ext = path.extname(filePath).toLowerCase();
 	return MIME_TYPES[ext] || "application/octet-stream";
+}
+
+// In-memory cache of static files + pre-compressed gzip buffers
+const fileCache = new Map();
+
+async function getStaticFile(filePath) {
+	const cached = fileCache.get(filePath);
+	if (cached) return cached;
+
+	const raw = await fs.readFile(filePath);
+	const ext = path.extname(filePath).toLowerCase();
+	const gz =
+		COMPRESSIBLE_EXTS.has(ext) && raw.byteLength > 1024
+			? await gzip(raw, { level: 6 })
+			: null;
+
+	const entry = {
+		raw,
+		gz,
+		mime: getMimeType(filePath),
+	};
+	fileCache.set(filePath, entry);
+	return entry;
 }
 
 const server = http.createServer(async (req, res) => {
@@ -70,18 +109,35 @@ const server = http.createServer(async (req, res) => {
 			return;
 		}
 
-		const data = await fs.readFile(filePath);
+		const entry = await getStaticFile(filePath);
+		const acceptEncoding = String(req.headers["accept-encoding"] || "");
+		const useGzip = entry.gz && acceptEncoding.includes("gzip");
+		const payload = useGzip ? entry.gz : entry.raw;
+
 		const headers = {
-			"Content-Type": getMimeType(filePath),
-			"Content-Length": data.byteLength,
+			"Content-Type": entry.mime,
+			"Content-Length": payload.byteLength,
+			"Vary": "Accept-Encoding",
 		};
+
+		if (useGzip) {
+			headers["Content-Encoding"] = "gzip";
+		}
+
+		if (relPath.startsWith("/assets/")) {
+			headers["Cache-Control"] = "public, max-age=31536000, immutable";
+		} else if (relPath === "/index.html" || relPath === "/sw.js") {
+			headers["Cache-Control"] = "no-cache";
+		} else {
+			headers["Cache-Control"] = "public, max-age=3600";
+		}
 
 		if (filePath.endsWith(".js") || filePath.endsWith(".mjs")) {
 			headers["Service-Worker-Allowed"] = "/";
 		}
 
 		res.writeHead(200, headers);
-		res.end(data);
+		res.end(payload);
 	} catch (err) {
 		console.error("Server error:", err);
 		res.writeHead(500, { "Content-Type": "text/plain" });
