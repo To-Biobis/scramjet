@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM node:24-bookworm AS builder
+FROM --platform=$BUILDPLATFORM node:24-bookworm AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \

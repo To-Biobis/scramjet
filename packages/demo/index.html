@@ -5,6 +5,44 @@
 		<link rel="icon" type="image/svg+xml" href="/icon.png" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 		<title>Scramjet Demo</title>
+		<script>
+			(function () {
+				function showErr(prefix, msg) {
+					var box = document.getElementById("sj-error-overlay");
+					if (!box) {
+						box = document.createElement("pre");
+						box.id = "sj-error-overlay";
+						box.style.cssText =
+							"position:fixed;inset:0;z-index:999999;background:#111;color:#ff6b6b;padding:16px;margin:0;overflow:auto;font:13px/1.4 monospace;white-space:pre-wrap;";
+						(document.body || document.documentElement).appendChild(box);
+					}
+					box.textContent += prefix + " " + msg + "\n";
+				}
+				window.addEventListener(
+					"error",
+					function (e) {
+						var src = e.target && (e.target.src || e.target.href);
+						if (src) {
+							showErr("[LoadError]", src);
+						} else {
+							showErr(
+								"[Error]",
+								(e.message || e.type) +
+									(e.filename ? " (" + e.filename + ":" + e.lineno + ")" : "")
+							);
+						}
+					},
+					true
+				);
+				window.addEventListener("unhandledrejection", function (e) {
+					var r = e.reason;
+					showErr(
+						"[Rejection]",
+						(r && (r.stack || r.message)) || String(r)
+					);
+				});
+			})();
+		</script>
 
 		<script src="/scramjet/scramjet.js"></script>
 		<script src="/controller/controller.api.js"></script>
