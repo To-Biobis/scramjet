@@ -9,3 +9,11 @@ services:
     environment:
       - PORT=4141
       - WISP_ALLOW_PRIVATE_IPS=false
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: scramjet-tunnel
+    restart: unless-stopped
+    depends_on:
+      - scramjet
+    command: tunnel --no-autoupdate --url http://scramjet:4141
