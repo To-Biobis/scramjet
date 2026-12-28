@@ -25,7 +25,7 @@ export function unrewriteCss(css: string, context: ScramjetContext) {
  * - an animation's `transform`, a `--var` - has neither, and both expressions
  * cost far more than this to run over it.
  */
-const mayHoldUrl = /(?i:url)\(|@import/;
+const mayHoldUrl = /[uU][rR][lL]\(|@import/;
 
 export function cssMayHoldUrl(css: string): boolean {
 	return RegExp_exec(mayHoldUrl, css) !== null;
@@ -39,9 +39,9 @@ function handleCss(
 ) {
 	// regex from vk6 (https://github.com/ading2210)
 	const urlRegex =
-		/(?i:url)\((?:\s*"((?:\\.|[^"])+)"\s*|\s*'((?:\\.|[^'])+)'\s*|((?!\s*['"])(?!\s*\))(?:\\.|[^)])+?))\)/gm;
+		/[uU][rR][lL]\((?:\s*"((?:\\.|[^"])+)"\s*|\s*'((?:\\.|[^'])+)'\s*|((?!\s*['"])(?!\s*\))(?:\\.|[^)])+?))\)/gm;
 	const Atruleregex =
-		/@import\s+((?i:url)\s*?\(.{0,9999}?\)|['"].{0,9999}?['"]|.{0,9999}?)($|\s|;)/gm;
+		/@import\s+([uU][rR][lL]\s*?\(.{0,9999}?\)|['"].{0,9999}?['"]|.{0,9999}?)($|\s|;)/gm;
 	css = String(css);
 	if (!cssMayHoldUrl(css)) return css;
 	css = css.replace(
