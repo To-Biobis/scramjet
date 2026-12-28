@@ -1,0 +1,11 @@
+services:
+  scramjet:
+    build: .
+    image: ghcr.io/to-biobis/scramjet:latest
+    container_name: scramjet
+    restart: unless-stopped
+    ports:
+      - "4141:4141"
+    environment:
+      - PORT=4141
+      - WISP_ALLOW_PRIVATE_IPS=false

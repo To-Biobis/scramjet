@@ -1,6 +1,7 @@
 import type { RawHeaders } from "@mercuryworkshop/proxy-transports";
 import type { CONTROLLERFRAME } from "./symbols";
 import type { Frame } from ".";
+import type { ChunkedStream } from "./streamfallback";
 export type BodyType =
 	| string
 	| ArrayBuffer
@@ -24,7 +25,7 @@ export type TransferRequest = {
 };
 
 export type TransferResponse = {
-	body: BodyType;
+	body: BodyType | ChunkedStream;
 	headers: RawHeaders;
 	status: number;
 	statusText: string;
